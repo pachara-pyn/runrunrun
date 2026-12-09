@@ -111,3 +111,215 @@
         reader.onload = (e) => {
           const img = new Image();
           img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let width = img.width;
+            let height = img.height;
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function loadRuns() {
+      const statusEl = document.getElementById('status');
+      try {
+        const res = await fetch(API_URL);
+        runs = await res.json();
+        render();
+        renderCharts();
+      } catch {
+        statusEl.textContent = '⚠️ โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ ตรวจสอบ API_URL';
+      }
+    }
+
+    function render() {
+      const nowPrefix = new Date().toISOString().slice(0, 7);
+      const totalKm = runs.reduce((sum, r) => sum + Number(r.distance || 0), 0);
+      const monthKm = runs
+        .filter(r => String(r.date || '').startsWith(nowPrefix))
+        .reduce((sum, r) => sum + Number(r.distance || 0), 0);
+      const totalKcal = runs.reduce((sum, r) => sum + Number(r.kcal || 0), 0);
+
+      document.getElementById('totalKm').textContent = `${totalKm.toFixed(2)} km`;
+      document.getElementById('monthKm').textContent = `${monthKm.toFixed(2)} km`;
+      document.getElementById('totalKcal').textContent = `${Math.round(totalKcal).toLocaleString()} kcal`;
+      document.getElementById('runCount').textContent = runs.length;
+
+      const tbody = document.getElementById('logBody');
+      tbody.innerHTML = '';
+      runs.slice().reverse().forEach((r) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${r.img ? `<a href="${r.img}" target="_blank"><img class="thumb" src="${r.img}" /></a>` : '-'}</td>
+          <td>${r.date}</td>
+          <td><strong>${Number(r.distance).toFixed(2)} km</strong></td>
+          <td>${r.pace || '-'}</td>
+          <td>${r.kcal ? `${Math.round(Number(r.kcal))} kcal` : '-'}</td>
+          <td>${r.note || ''}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderCharts() {
+      const labels = runs.map(r => r.date || '');
+      const distances = runs.map(r => Number(r.distance || 0));
+      const kcals = runs.map(r => Number(r.kcal || 0));
+
+      if (distanceChart) distanceChart.destroy();
+      if (kcalChart) kcalChart.destroy();
+
+      const distCtx = document.getElementById('distanceChart').getContext('2d');
+      distanceChart = new Chart(distCtx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: 'ระยะทาง (km)',
+            data: distances,
+            backgroundColor: 'rgba(2, 132, 199, 0.75)',
+            borderColor: '#0284c7',
+            borderWidth: 1,
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: 'km' } }
+          }
+        }
+      });
+
+      const kcalCtx = document.getElementById('kcalChart').getContext('2d');
+      kcalChart = new Chart(kcalCtx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{
+            label: 'พลังงาน (kcal)',
+            data: kcals,
+            backgroundColor: 'rgba(234, 88, 12, 0.75)',
+            borderColor: '#ea580c',
+            borderWidth: 1,
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { beginAtZero: true, title: { display: true, text: 'kcal' } }
+          }
+        }
+      });
+    }
+
+    document.getElementById('imgInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      currentImgBase64 = await compressImage(file);
+      const statusEl = document.getElementById('status');
+      statusEl.textContent = '⏳ กำลังสแกนหา Distance, Pace และ Kcal จากรูป...';
+
+      try {
+        const { data: { text } } = await Tesseract.recognize(file, 'eng');
+        const found = [];
+
+        const distMatch = text.match(/(\d+\.\d+|\d+)\s*(?:km|k\s*m)/i);
+        if (distMatch) {
+          const km = parseFloat(distMatch[1]).toFixed(2);
+          document.getElementById('distInput').value = km;
+          found.push(`${km} km`);
+        }
+
+        const kcalMatch = text.match(/(\d{2,4})\s*(?:kcal|cal)/i);
+        if (kcalMatch) {
+          const kcal = parseInt(kcalMatch[1], 10);
+          document.getElementById('kcalInput').value = kcal;
+          found.push(`${kcal} kcal`);
+        }
+
+        const paceMatch = text.match(/\b(\d{1,2}:[0-5]\d)\s*(?:\/km|min\/km)?/i);
+        if (paceMatch) {
+          document.getElementById('paceInput').value = paceMatch[1];
+          found.push(`Pace ${paceMatch[1]}`);
+        }
+
+        statusEl.textContent = found.length
+          ? `✅ อ่านได้: ${found.join(' • ')} (ตรวจสอบและแก้ก่อนบันทึกได้)`
+          : '⚠️ อ่านอัตโนมัติไม่เจอครบ กรอกตัวเลขเพิ่มเติมได้เลยครับ';
+      } catch {
+        statusEl.textContent = '⚠️ อ่านรูปอัตโนมัติไม่สำเร็จ กรอกตัวเลขเองได้เลยครับ';
+      }
+    });
+
+    document.getElementById('saveBtn').addEventListener('click', async () => {
+      const date = document.getElementById('dateInput').value;
+      const distance = parseFloat(document.getElementById('distInput').value);
+      const pace = document.getElementById('paceInput').value.trim();
+      const kcal = parseFloat(document.getElementById('kcalInput').value) || 0;
+      const note = document.getElementById('noteInput').value.trim();
+      const saveBtn = document.getElementById('saveBtn');
+      const statusEl = document.getElementById('status');
+
+      if (!date || isNaN(distance) || distance <= 0) {
+        alert('กรุณาระบุวันที่และระยะทางให้ถูกต้อง');
+        return;
+      }
+
+      saveBtn.disabled = true;
+      statusEl.textContent = '⏳ กำลังบันทึกข้อมูลลง Google Sheets...';
+
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            date,
+            distance,
+            pace,
+            kcal,
+            note,
+            imgBase64: currentImgBase64
+          })
+        });
+        const result = await res.json();
+        if (!result.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
+
+        document.getElementById('distInput').value = '';
+        document.getElementById('paceInput').value = '';
+        document.getElementById('kcalInput').value = '';
+        document.getElementById('noteInput').value = '';
+        document.getElementById('imgInput').value = '';
+        currentImgBase64 = '';
+        statusEl.textContent = '✅ บันทึกเรียบร้อยแล้ว';
+        await loadRuns();
+      } catch (err) {
+        statusEl.textContent = `⚠️ เกิดข้อผิดพลาด: ${err.message}`;
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    loadRuns();
+  </script>
+</body>
+</html>
+
+
+
+
+            
