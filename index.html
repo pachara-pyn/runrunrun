@@ -3,28 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>My Running Log (Sheets)</title>
+  <title>My Running Log (Pace & Kcal)</title>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     :root { --primary: #0284c7; --bg: #f1f5f9; --card: #ffffff; --text: #0f172a; }
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 680px; margin: 1.5rem auto; padding: 0 1rem; background: var(--bg); color: var(--text); }
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; background: var(--bg); color: var(--text); }
     .card { background: var(--card); border-radius: 14px; padding: 1.25rem; margin-bottom: 1rem; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; text-align: center; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; text-align: center; }
+    @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
     .stat-label { font-size: 0.85rem; color: #64748b; }
-    .stat-val { font-size: 1.45rem; font-weight: 700; color: var(--primary); margin-top: 0.25rem; }
+    .stat-val { font-size: 1.35rem; font-weight: 700; color: var(--primary); margin-top: 0.25rem; }
     .row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
-    input, button { padding: 0.6rem 0.85rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.95rem; }
+    input, button { padding: 0.6rem 0.8rem; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.92rem; }
     input[type="file"] { width: 100%; background: #f8fafc; }
     button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
-    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
-    th, td { text-align: left; padding: 0.65rem 0.5rem; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
-    img.thumb { width: 46px; height: 46px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 0.6rem 0.45rem; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    img.thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1; }
     #status { margin-top: 0.5rem; font-size: 0.88rem; color: #0369a1; font-weight: 500; }
   </style>
 </head>
 <body>
-  <h2>🏃‍♂️ บันทึกระยะวิ่งส่วนตัว (Google Sheets)</h2>
+  <h2>🏃‍♂️ บันทึกระยะวิ่งส่วนตัว</h2>
 
   <div class="card stats">
     <div>
@@ -34,6 +35,10 @@
     <div>
       <div class="stat-label">ระยะเดือนนี้</div>
       <div class="stat-val" id="monthKm">0.00 km</div>
+    </div>
+    <div>
+      <div class="stat-label">Kcal รวม</div>
+      <div class="stat-val" id="totalKcal">0</div>
     </div>
     <div>
       <div class="stat-label">จำนวนครั้ง</div>
@@ -49,8 +54,10 @@
     <div id="status"></div>
     <div class="row">
       <input type="date" id="dateInput" />
-      <input type="number" step="0.01" id="distInput" placeholder="ระยะทาง (km)" style="width: 140px;" />
-      <input type="text" id="noteInput" placeholder="โน้ตสั้นๆ" style="flex: 1; min-width: 150px;" />
+      <input type="number" step="0.01" id="distInput" placeholder="ระยะทาง (km)" style="width: 130px;" />
+      <input type="text" id="paceInput" placeholder="Pace (เช่น 5:45)" style="width: 130px;" />
+      <input type="number" step="1" id="kcalInput" placeholder="Kcal" style="width: 110px;" />
+      <input type="text" id="noteInput" placeholder="โน้ตสั้นๆ" style="flex: 1; min-width: 140px;" />
       <button id="saveBtn">บันทึก</button>
     </div>
   </div>
@@ -63,6 +70,8 @@
           <th>รูป</th>
           <th>วันที่</th>
           <th>ระยะทาง</th>
+          <th>Pace</th>
+          <th>Kcal</th>
           <th>โน้ต</th>
         </tr>
       </thead>
@@ -71,7 +80,6 @@
   </div>
 
   <script>
-    // วาง Web app URL ของ Google Apps Script ที่ได้จากขั้นตอนที่ 2 ที่นี่
     const API_URL = 'https://script.google.com/macros/s/AKfycbzJymo1C3iER10Ig9-ToOVfkXZo79CFpczJdj14koca-4jQM14JVUgEjzXz3cGqEdZu/exec';
 
     let runs = [];
@@ -110,20 +118,22 @@
         const res = await fetch(API_URL);
         runs = await res.json();
         render();
-      } catch (err) {
+      } catch {
         statusEl.textContent = '⚠️ โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ ตรวจสอบ API_URL';
       }
     }
 
     function render() {
       const nowPrefix = new Date().toISOString().slice(0, 7);
-      const total = runs.reduce((sum, r) => sum + Number(r.distance || 0), 0);
-      const monthTotal = runs
+      const totalKm = runs.reduce((sum, r) => sum + Number(r.distance || 0), 0);
+      const monthKm = runs
         .filter(r => String(r.date || '').startsWith(nowPrefix))
         .reduce((sum, r) => sum + Number(r.distance || 0), 0);
+      const totalKcal = runs.reduce((sum, r) => sum + Number(r.kcal || 0), 0);
 
-      document.getElementById('totalKm').textContent = `${total.toFixed(2)} km`;
-      document.getElementById('monthKm').textContent = `${monthTotal.toFixed(2)} km`;
+      document.getElementById('totalKm').textContent = `${totalKm.toFixed(2)} km`;
+      document.getElementById('monthKm').textContent = `${monthKm.toFixed(2)} km`;
+      document.getElementById('totalKcal').textContent = `${Math.round(totalKcal).toLocaleString()} kcal`;
       document.getElementById('runCount').textContent = runs.length;
 
       const tbody = document.getElementById('logBody');
@@ -134,6 +144,8 @@
           <td>${r.img ? `<a href="${r.img}" target="_blank"><img class="thumb" src="${r.img}" /></a>` : '-'}</td>
           <td>${r.date}</td>
           <td><strong>${Number(r.distance).toFixed(2)} km</strong></td>
+          <td>${r.pace || '-'}</td>
+          <td>${r.kcal ? `${Math.round(Number(r.kcal))} kcal` : '-'}</td>
           <td>${r.note || ''}</td>
         `;
         tbody.appendChild(tr);
@@ -146,26 +158,45 @@
 
       currentImgBase64 = await compressImage(file);
       const statusEl = document.getElementById('status');
-      statusEl.textContent = '⏳ กำลังสแกนหาตัวเลขระยะทางจากรูป...';
+      statusEl.textContent = '⏳ กำลังสแกนหา Distance, Pace และ Kcal จากรูป...';
 
       try {
         const { data: { text } } = await Tesseract.recognize(file, 'eng');
-        const match = text.match(/(\d+\.\d+|\d+)\s*(?:km|k\s*m)/i);
-        if (match) {
-          const detected = parseFloat(match[1]).toFixed(2);
-          document.getElementById('distInput').value = detected;
-          statusEl.textContent = `✅ อ่านระยะทางได้ ${detected} km`;
-        } else {
-          statusEl.textContent = '⚠️ ไม่พบคำว่า km กรุณากรอกระยะทางเองครับ';
+        const found = [];
+
+        const distMatch = text.match(/(\d+\.\d+|\d+)\s*(?:km|k\s*m)/i);
+        if (distMatch) {
+          const km = parseFloat(distMatch[1]).toFixed(2);
+          document.getElementById('distInput').value = km;
+          found.push(`${km} km`);
         }
+
+        const kcalMatch = text.match(/(\d{2,4})\s*(?:kcal|cal)/i);
+        if (kcalMatch) {
+          const kcal = parseInt(kcalMatch[1], 10);
+          document.getElementById('kcalInput').value = kcal;
+          found.push(`${kcal} kcal`);
+        }
+
+        const paceMatch = text.match(/\b(\d{1,2}:[0-5]\d)\s*(?:\/km|min\/km)?/i);
+        if (paceMatch) {
+          document.getElementById('paceInput').value = paceMatch[1];
+          found.push(`Pace ${paceMatch[1]}`);
+        }
+
+        statusEl.textContent = found.length
+          ? `✅ อ่านได้: ${found.join(' • ')} (ตรวจสอบและแก้ก่อนบันทึกได้)`
+          : '⚠️ อ่านอัตโนมัติไม่เจอครบ กรอกตัวเลขเพิ่มเติมได้เลยครับ';
       } catch {
-        statusEl.textContent = '⚠️ อ่านรูปอัตโนมัติไม่สำเร็จ กรุณากรอกระยะทางเองครับ';
+        statusEl.textContent = '⚠️ อ่านรูปอัตโนมัติไม่สำเร็จ กรอกตัวเลขเองได้เลยครับ';
       }
     });
 
     document.getElementById('saveBtn').addEventListener('click', async () => {
       const date = document.getElementById('dateInput').value;
       const distance = parseFloat(document.getElementById('distInput').value);
+      const pace = document.getElementById('paceInput').value.trim();
+      const kcal = parseFloat(document.getElementById('kcalInput').value) || 0;
       const note = document.getElementById('noteInput').value.trim();
       const saveBtn = document.getElementById('saveBtn');
       const statusEl = document.getElementById('status');
@@ -176,16 +207,17 @@
       }
 
       saveBtn.disabled = true;
-      statusEl.textContent = '⏳ กำลังบันทึกข้อมูลและอัปโหลดรูป...';
+      statusEl.textContent = '⏳ กำลังบันทึกข้อมูลลง Google Sheets...';
 
       try {
-        // ใช้ text/plain เพื่อหลีกเลี่ยง CORS preflight ของ Apps Script
         const res = await fetch(API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({
             date,
             distance,
+            pace,
+            kcal,
             note,
             imgBase64: currentImgBase64
           })
@@ -194,10 +226,12 @@
         if (!result.ok) throw new Error(result.error || 'บันทึกไม่สำเร็จ');
 
         document.getElementById('distInput').value = '';
+        document.getElementById('paceInput').value = '';
+        document.getElementById('kcalInput').value = '';
         document.getElementById('noteInput').value = '';
         document.getElementById('imgInput').value = '';
         currentImgBase64 = '';
-        statusEl.textContent = '✅ บันทึกลง Google Sheets เรียบร้อยแล้ว';
+        statusEl.textContent = '✅ บันทึกเรียบร้อยแล้ว';
         await loadRuns();
       } catch (err) {
         statusEl.textContent = `⚠️ เกิดข้อผิดพลาด: ${err.message}`;
